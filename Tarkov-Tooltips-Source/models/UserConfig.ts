@@ -20,11 +20,13 @@ export type UserConfig = {
   enableDeleteLastItem?: boolean;
   enableIncrementLastItem?: boolean;
   enableScreenCalibration?: boolean;
+  calibrationHotkey?: string;
   usePveMode?: boolean;
   showTotalPrice?: boolean;
   showOcrDiagnostics?: boolean;
   enableFuzzyMatching?: boolean; // On: existing MiniSearch fuzzy fallback; off: exact normalized full item names only.
   showItemName?: boolean;
+  showQuestRequirements?: boolean;
   popupBackground?: string;
   popupBorder?: string;
   // Slider percentages; 50 means the original main popup size, 100 the original ammo size.

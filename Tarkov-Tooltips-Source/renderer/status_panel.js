@@ -38,6 +38,7 @@
     ["Tarkov.dev · Items / prices",status.items],
     ["Tarkov.dev · Quest requirements",status.quests],
     ["Tarkov.dev · Trader barters",status.barters],
+    ["Tarkov.dev · Key maps",status.keymaps],
     ["Tarkov Wiki · Ammunition",response.ammo]
    ];
    const next=JSON.stringify([mode,records]);

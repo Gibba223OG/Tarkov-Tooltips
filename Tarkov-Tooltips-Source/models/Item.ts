@@ -14,6 +14,8 @@ export default class Item {
   icon: string;
   wikiPath?: string;
   isAmmoRound?: boolean;
+  isKey?: boolean;
+  keyMapNames?: string[];
   ammoStats?: AmmoStats;
 }
 

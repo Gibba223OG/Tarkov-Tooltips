@@ -10,6 +10,7 @@ import { isDev } from "../utils";
 import koffi from "koffi";
 import log from "electron-log";
 import Item from "./Item";
+import * as LiveData from "./TarkovLiveData";
 import AmmoWikiData from "./AmmoWikiData";
 import { getUserConfigData } from "../main/services/config";
 
@@ -421,6 +422,7 @@ export default class OCRProcess {
           return;
         }
 
+        item = LiveData.enrich(item, Boolean(getUserConfigData().usePveMode));
         const matchedAmmo = this.ammoWiki.getForItem(item);
         if (matchedAmmo) item = {...item, ammoStats:matchedAmmo};
 
@@ -428,7 +430,7 @@ export default class OCRProcess {
         // (including quests/Flea) as requested. This also prevents leaving
         // stale price information visible from the previous hovered item.
         const trader = item?.prices?.trader?.name?.trim() || "";
-        if (item && !item.ammoStats && (!trader || ["n/a", "unknown", "trader unknown"].includes(trader.toLowerCase()))) {
+        if (item && !item.isKey && !item.ammoStats && (!trader || ["n/a", "unknown", "trader unknown"].includes(trader.toLowerCase()))) {
           this.tooltipVisibilityToken++;
           this.currentTooltipItemId = null;
           if (this.tauriPopup) this.tauriPopup.hide();

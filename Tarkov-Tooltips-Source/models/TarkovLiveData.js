@@ -4,6 +4,7 @@
 const fs=require("fs"), path=require("path");
 const {app,ipcMain}=require("electron");
 const ROOT="https://json.tarkov.dev";
+const KEY_SEED=require("./KeyMapSeed.json");
 const MONEY=new Set(["5449016a4bdc2d6f028b456f","5696686a4bdc2da3298b456a","569668774bdc2da2298b4568"]);
 const memory={regular:{},pve:{}};
 const statuses={regular:{},pve:{}};
@@ -13,7 +14,7 @@ const cachePath=(mode,part)=>path.join(app.getPath("userData"),"data-cache-v2",m
 function state(mode,part){return statuses[mode][part]||(statuses[mode][part]={state:"not-loaded",updated:null,error:null,count:0});}
 function cloneStatus(s){return JSON.parse(JSON.stringify(s));}
 function getStatus(){
- for(const mode of ["regular","pve"])for(const part of ["items","quests","barters"]) {
+ for(const mode of ["regular","pve"])for(const part of ["items","quests","barters","keymaps"]) {
   if(!memory[mode][part])loadStored(mode,part);
  }
  let ammo={state:"packaged fallback",updated:null};
@@ -37,10 +38,11 @@ function loadStored(mode,part){
   return d.payload;
  } catch { return null; }
 }
-function count(part,v){return part==="items"?v.length:part==="quests"?Object.keys(v).length:v.length;}
+function count(part,v){return part==="items"?v.length:(part==="quests"||part==="keymaps")?Object.keys(v).length:v.length;}
 function valid(part,v){
  if(part==="items")return Array.isArray(v)&&v.length>1000&&v.every(x=>typeof x.id==="string"&&!!x.name&&x.prices&&x.prices.trader);
  if(part==="quests")return v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length>100;
+ if(part==="keymaps")return v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length>100&&Object.values(v).every(x=>Array.isArray(x)&&x.every(y=>typeof y==="string"));
  if(part==="barters")return Array.isArray(v)&&v.length>100&&v.every(x=>typeof x==="string"&&x.length>=20);
  return false;
 }
@@ -81,10 +83,13 @@ function convertItems(dataset,names,traders,traderNames){
   const offers=Array.isArray(raw.sellToTrader)?raw.sellToTrader:[];
   const best=offers.filter(x=>num(x?.priceRUB)>0).sort((a,b)=>num(b.priceRUB)-num(a.priceRUB))[0];
   const avg=num(raw.avg24hPrice);
+  const isAmmoRound=raw.properties?.propertiesType==="ItemPropertiesAmmo";
+  const price=isAmmoRound?(avg>0?avg:num(raw.lastLowPrice)):avg;
   rows.push({id:itemId,name,shortName,availableOnFleaMarket:num(raw.lastOfferCount)>0&&(avg>0||num(raw.lastLowPrice)>0),slots:Math.max(1,num(raw.width)*num(raw.height)),
-   prices:{latest:avg,avgDay:avg,avgWeek:0,trader:{name:best?getTrader(best.trader):"N/A",price:best?num(best.priceRUB):0}},
+   prices:{latest:price,avgDay:price,avgWeek:0,trader:{name:best?getTrader(best.trader):"N/A",price:best?num(best.priceRUB):0}},
    tasks:[],icon:typeof raw.iconLink==="string"?raw.iconLink:"",
-   isAmmoRound:raw.properties?.propertiesType==="ItemPropertiesAmmo",
+   isAmmoRound,
+   isKey:raw.properties?.propertiesType==="ItemPropertiesKey"||(Array.isArray(raw.types)&&raw.types.includes("keys")),
    wikiPath:typeof raw.wikiLink==="string"?(()=>{try{return decodeURIComponent(new URL(raw.wikiLink).pathname).toLowerCase().replace(/\/$/,"")}catch{return""}})():""});
  }
  if(rows.length<1000)throw Error("too few translated items");
@@ -126,6 +131,19 @@ function buildBarters(data){
  }
  return [...ids];
 }
+function buildKeyMaps(data,names){
+ const index={};
+ for(const m of Object.values(data.maps||{})){
+  let name=names[m.name];if(typeof name!=="string"||!name)continue;
+  name=({"Night Factory":"Factory","Ground Zero 21+":"Ground Zero","Ground Zero Tutorial":"Ground Zero"})[name]||name;
+  const ids=[...(m.locks||[]).map(x=>x&&x.key),...(m.accessKeys||[])];
+  for(const id of ids)if(typeof id==="string"&&id){
+   const a=index[id]||(index[id]=[]);if(!a.includes(name))a.push(name);
+  }
+ }
+ for(const a of Object.values(index))a.sort();
+ return index;
+}
 async function refreshExtra(mode,part){
  const key=mode+":"+part;if(pending.has(key))return pending.get(key);
  const promise=(async()=>{
@@ -133,7 +151,9 @@ async function refreshExtra(mode,part){
   try {
    const result=part==="quests"
     ?buildQuests(await fetchData(mode,"tasks"),await fetchData(mode,"tasks_en"))
-    :buildBarters(await fetchData(mode,"barters"));
+    :part==="keymaps"
+      ?buildKeyMaps(await fetchData(mode,"maps"),await fetchData(mode,"maps_en"))
+      :buildBarters(await fetchData(mode,"barters"));
    return install(mode,part,result);
   }catch(e){
    const cached=loadStored(mode,part),st=state(mode,part);
@@ -146,7 +166,7 @@ async function refreshExtra(mode,part){
 async function fetchItems(pve){
  const mode=asMode(pve);
  // Additional endpoints refresh independently, never blocking item recognition.
- void refreshExtra(mode,"quests");void refreshExtra(mode,"barters");
+ void refreshExtra(mode,"quests");void refreshExtra(mode,"barters");void refreshExtra(mode,"keymaps");
  loadStored(mode,"items");
  try{
   const [raw,names,traders,traderNames]=await Promise.all([
@@ -175,10 +195,18 @@ function enrich(item,pve){
  }
  const mode=asMode(pve),quests=loadStored(mode,"quests"),barters=loadStored(mode,"barters");
  const result={...item};
+ const keyMaps=loadStored(mode,"keymaps"), seed=KEY_SEED[mode]?.[item.id];
+ if(item.isKey||seed||keyMaps?.[item.id]){
+  result.isKey=true;
+  const liveMaps=keyMaps?.[item.id]||[];
+  const fallbackMaps=(seed||[]).filter(x=>x!=="No active lock"&&x!=="Not a map key");
+  result.keyMapNames=[...new Set([...liveMaps,...fallbackMaps])].sort();
+  if(!result.keyMapNames.length)result.keyMapNames=seed||[];
+ }
  if(quests)result.liveQuestTasks=Array.isArray(quests[item.id])?quests[item.id]:[];
  if(barters)result.barterUsed=barters.includes(item.id);
  return result;
 }
-const moduleApi={fetchItems,refreshExtra,enrich,getStatus,loadStored,buildQuests,buildBarters,convertItems};
+const moduleApi={fetchItems,refreshExtra,enrich,getStatus,loadStored,buildQuests,buildBarters,buildKeyMaps,convertItems};
 app.whenReady().then(()=>{if(!ipcMain.isTTStatusRegistered){ipcMain.handle("tt-data-status",()=>getStatus());ipcMain.isTTStatusRegistered=true;}});
 module.exports=moduleApi;

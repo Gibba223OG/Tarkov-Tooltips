@@ -23,7 +23,7 @@ export function Home() {
           (calibration.stage === "error" ? "text-red-300" : calibration.stage === "success" ? "text-[#abd61c]" : "")}>
           {calibration.message}
         </p>
-        {calibration.stage === "error" && <p className="mt-3 text-xs text-stone-400">Restart has been cancelled. Press F2 to retry calibration.</p>}
+        {calibration.stage === "error" && <p className="mt-3 text-xs text-stone-400">Restart has been cancelled. Press the configured calibration hotkey to retry.</p>}
       </div>
     </main>;
   }
@@ -31,6 +31,5 @@ export function Home() {
   return <Settings
     config={config}
     onUpdate={setConfig}
-    onClose={() => window.electron.hideSettingsWindow()}
   />;
 }

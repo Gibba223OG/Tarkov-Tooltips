@@ -16,8 +16,8 @@ declare global {
       getUserConfig: () => Promise<UserConfig>;
       setUserConfig: (config: UserConfig) => Promise<boolean>;
       toggleTooltips: (enabled: boolean) => Promise<boolean>;
-      getPopupTestMode: () => Promise<"small" | "quest" | "ammo" | null>;
-      togglePopupTest: (mode: "small" | "quest" | "ammo") => Promise<"small" | "quest" | "ammo" | null>;
+      getPopupTestMode: () => Promise<"small" | "quest" | "ammo" | "key" | null>;
+      togglePopupTest: (mode: "small" | "quest" | "ammo" | "key") => Promise<"small" | "quest" | "ammo" | "key" | null>;
       toggleFrameless: (enabled: boolean) => Promise<boolean>;
       toggleAlwaysOnTop: (enabled: boolean) => Promise<boolean>;
       getAllItems: () => Promise<any[]>;
@@ -59,7 +59,7 @@ contextBridge.exposeInMainWorld("electron", {
     return ipcRenderer.invoke(IpcConstants.ToggleTooltips, enabled);
   },
   getPopupTestMode: () => ipcRenderer.invoke(IpcConstants.GetPopupTestMode),
-  togglePopupTest: (mode: "small" | "quest" | "ammo") =>
+  togglePopupTest: (mode: "small" | "quest" | "ammo" | "key") =>
     ipcRenderer.invoke(IpcConstants.TogglePopupTest, mode),
   toggleFrameless: (enabled: boolean) => {
     return ipcRenderer.invoke(IpcConstants.ToggleFrameless, enabled);

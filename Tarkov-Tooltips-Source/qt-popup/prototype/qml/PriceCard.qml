@@ -7,7 +7,11 @@ Rectangle {
     property var options: ({})
     readonly property var prices: record.prices || ({})
     readonly property var trader: prices.trader || ({})
-    readonly property var questTasks: record.tasks || []
+    readonly property var questTasks: options.showQuestRequirements === false ? [] : (record.tasks || [])
+    readonly property var keyMaps: (record.keyMapNames || []).filter(function(name) {
+        return typeof name === "string" && name.length > 0 &&
+               name !== "No active lock" && name !== "Not a map key" && name !== "Not confirmed"
+    })
     readonly property bool showName: options.showItemName === true || record.unmatched === true
     readonly property bool showDiagnostics: options.showOcrDiagnostics === true
     readonly property color textColor: "#e4e1d6"
@@ -163,6 +167,49 @@ Rectangle {
                     ctx.lineTo(7.7, 14)
                     ctx.fill()
                 }
+            }
+        }
+        Row {
+            visible: record.isKey === true && card.keyMaps.length > 0
+            height: visible ? implicitHeight : 0
+            spacing: 4
+            Canvas {
+                width: 14
+                height: 16
+                anchors.verticalCenter: parent.verticalCenter
+                onPaint: {
+                    var ctx = getContext("2d")
+                    ctx.clearRect(0, 0, width, height)
+                    ctx.strokeStyle = card.textColor
+                    ctx.lineWidth = 1.4
+                    ctx.lineJoin = "round"
+                    ctx.lineCap = "round"
+                    ctx.beginPath()
+                    ctx.moveTo(1.2, 4)
+                    ctx.lineTo(5.1, 2)
+                    ctx.lineTo(9, 4)
+                    ctx.lineTo(12.8, 2)
+                    ctx.lineTo(12.8, 12)
+                    ctx.lineTo(9, 14)
+                    ctx.lineTo(5.1, 12)
+                    ctx.lineTo(1.2, 14)
+                    ctx.closePath()
+                    ctx.moveTo(5.1, 2)
+                    ctx.lineTo(5.1, 12)
+                    ctx.moveTo(9, 4)
+                    ctx.lineTo(9, 14)
+                    ctx.stroke()
+                }
+            }
+            Text {
+                text: card.keyMaps.join(" / ")
+                color: card.textColor
+                font.family: "Bender"
+                font.pixelSize: 14
+                font.weight: Font.Bold
+                width: Math.min(492, Math.max(1, implicitWidth))
+                wrapMode: Text.WordWrap
+                anchors.verticalCenter: parent.verticalCenter
             }
         }
         Grid {

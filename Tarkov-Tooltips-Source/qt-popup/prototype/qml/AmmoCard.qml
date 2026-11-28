@@ -5,6 +5,8 @@ Rectangle {
     property var record: ({})
     property var options: ({})
     readonly property var stats: record.ammoStats || ({})
+    readonly property real fleaPrice: Number((record.prices || ({})).latest || 0)
+    readonly property bool showFlea: record.availableOnFleaMarket === true && isFinite(fleaPrice) && fleaPrice > 0
     // Wiki displays pellet rounds as count x damage per projectile.
     // The user requested damage and penetration only for multi-projectile rounds.
     readonly property bool multiProjectile: /^[0-9]+[x×][0-9]+$/.test(String(stats.damage || ""))
@@ -42,41 +44,64 @@ Rectangle {
             height: visible ? implicitHeight : 0
         }
         Item { width: 1; height: 15 }
-        Row {
-            spacing: 42
+        Item {
+            width: 530
+            height: Math.max(ballistics.implicitHeight, priceText.visible ? priceText.implicitHeight : 0)
             Row {
-                spacing: 9
-                Text {
-                    text: "DMG"
-                    color: card.textColor
-                    font.family: "Bender"
-                    font.weight: Font.Light
-                    font.pixelSize: 26
+                id: ballistics
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 42
+                Row {
+                    spacing: 9
+                    Text {
+                        text: "DMG"
+                        color: card.textColor
+                        font.family: "Bender"
+                        font.weight: Font.Light
+                        font.pixelSize: 26
+                    }
+                    Text {
+                        text: String(card.stats.damage ?? "").replace("x", "×")
+                        color: "#e8ebdf"
+                        font.family: "Bender"
+                        font.weight: Font.Bold
+                        font.pixelSize: 36
+                    }
                 }
-                Text {
-                    text: String(card.stats.damage ?? "").replace("x", "×")
-                    color: "#e8ebdf"
-                    font.family: "Bender"
-                    font.weight: Font.Bold
-                    font.pixelSize: 36
+                Row {
+                    spacing: 9
+                    Text {
+                        text: "PEN"
+                        color: card.textColor
+                        font.family: "Bender"
+                        font.weight: Font.Light
+                        font.pixelSize: 26
+                    }
+                    Text {
+                        text: String(card.stats.penetration ?? "")
+                        color: "#e8ebdf"
+                        font.family: "Bender"
+                        font.weight: Font.Bold
+                        font.pixelSize: 36
+                    }
                 }
             }
-            Row {
-                spacing: 9
-                Text {
-                    text: "PEN"
-                    color: card.textColor
-                    font.family: "Bender"
-                    font.weight: Font.Light
-                    font.pixelSize: 26
-                }
-                Text {
-                    text: String(card.stats.penetration ?? "")
-                    color: "#e8ebdf"
-                    font.family: "Bender"
-                    font.weight: Font.Bold
-                    font.pixelSize: 36
-                }
+            Text {
+                id: priceText
+                visible: card.showFlea
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, parent.width - ballistics.width - 12)
+                horizontalAlignment: Text.AlignRight
+                text: "₽" + String(Math.round(card.fleaPrice)).replace(/\B(?=(\d{3})+(?!\d))/g, ",")
+                color: "#abd61c"
+                font.family: "Bender"
+                font.weight: card.options.popupPriceBold === false ? Font.Light : Font.Bold
+                font.pixelSize: 32
+                minimumPixelSize: 12
+                fontSizeMode: Text.HorizontalFit
+                elide: Text.ElideLeft
             }
         }
         Item { width: 1; height: card.multiProjectile ? 0 : 18 }

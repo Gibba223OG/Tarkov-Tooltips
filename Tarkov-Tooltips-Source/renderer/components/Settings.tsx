@@ -6,18 +6,17 @@ const DEFAULT_BACKGROUND = "#080909";
 const DEFAULT_BORDER = "#59605a";
 type ColorKey = "popupBackground" | "popupBorder";
 type BoolKey = "enableTooltips" | "enableAlwaysOnTop" |
-  "usePveMode" | "showOcrDiagnostics" | "showItemName" | "popupPriceBold";
+  "usePveMode" | "showOcrDiagnostics" | "showItemName" | "popupPriceBold" | "showQuestRequirements";
 
 interface Props {
   config: UserConfig;
   onUpdate: (config: UserConfig) => void;
-  onClose: () => void;
 }
 
-export default function Settings({ config, onUpdate, onClose }: Props) {
+export default function Settings({ config, onUpdate }: Props) {
   const [openPicker, setOpenPicker] = useState<ColorKey | null>(null);
   const [busy, setBusy] = useState("");
-  const [popupTest, setPopupTest] = useState<"small" | "quest" | "ammo" | null>(null);
+  const [popupTest, setPopupTest] = useState<"small" | "quest" | "ammo" | "key" | null>(null);
   const [testBusy, setTestBusy] = useState(false);
   const [error, setError] = useState("");
   const pendingColors = useRef<Partial<UserConfig>>({});
@@ -37,7 +36,7 @@ export default function Settings({ config, onUpdate, onClose }: Props) {
     return () => { live = false; };
   }, []);
 
-  async function toggleTestPopup(mode: "small" | "quest" | "ammo") {
+  async function toggleTestPopup(mode: "small" | "quest" | "ammo" | "key") {
     if (testBusy) return;
     setTestBusy(true);
     setError("");
@@ -54,7 +53,7 @@ export default function Settings({ config, onUpdate, onClose }: Props) {
   async function changeToggle(key: BoolKey) {
     setError("");
     try {
-      const value = !Boolean(configRef.current[key]);
+      const value = !(key === "showQuestRequirements" ? configRef.current[key] !== false : Boolean(configRef.current[key]));
       const updated = { ...configRef.current, [key]: value };
       onUpdate(updated);
       await window.electron.setUserConfig(updated);
@@ -71,6 +70,22 @@ export default function Settings({ config, onUpdate, onClose }: Props) {
     }
   }
 
+  const calibrationKeys = [
+    ...Array.from({length:23}, (_,i) => "F"+(i+2)),
+    ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".split(""),
+    "Insert","Delete","Home","End","PageUp","PageDown",
+    ...Array.from({length:10}, (_,i) => "num"+i)
+  ];
+  async function changeCalibrationKey(key: string) {
+    setError("");
+    try {
+      const stored = await window.electron.getUserConfig();
+      await window.electron.setUserConfig({...stored, calibrationHotkey:key});
+      const updated = {...configRef.current, calibrationHotkey:key};
+      configRef.current = updated;
+      onUpdate(updated);
+    } catch (e) { setError("Could not change calibration shortcut: "+String(e)); }
+  }
   function changeAppearance(patch: Partial<UserConfig>) {
     const updated = { ...configRef.current, ...patch };
     configRef.current = updated;
@@ -120,7 +135,7 @@ export default function Settings({ config, onUpdate, onClose }: Props) {
   }
 
   function switchRow(title: string, description: string, key: BoolKey) {
-    const checked = key === "popupPriceBold" ? (config.popupPriceBold ?? true) : Boolean(config[key]);
+    const checked = key === "showQuestRequirements" ? config[key] !== false : key === "popupPriceBold" ? (config.popupPriceBold ?? true) : Boolean(config[key]);
     return (
       <div className="flex items-center justify-between gap-3 py-1.5 border-b border-[#424747] min-w-0">
         <div className="min-w-0 flex-1">
@@ -181,21 +196,23 @@ export default function Settings({ config, onUpdate, onClose }: Props) {
         <header className="flex items-center justify-between gap-2 mb-2">
           <div>
             <h1 className="text-[19px] font-bold">Tarkov Tooltips Settings</h1>
-            <p className="text-[13px] text-stone-400">v1.01</p>
+            <p className="text-[13px] text-stone-400">v1.03</p>
           </div>
-          <button type="button" onClick={onClose}
-            className="shrink-0 px-3 py-1.5 border border-[#59605a] rounded text-[15px] hover:bg-[#44494a]">
-            Hide (F1)
-          </button>
         </header>
         <div className="mt-3 p-2.5 border border-[#44494a] bg-[#24282a] rounded">
           <h2 className="text-[15px] font-semibold">Calibration</h2>
-          <p className="text-[13px] mt-1 text-stone-300">Press F2 to calibrate tooltip detection. Follow the instructions shown here; when calibration succeeds, F2 will restart Tarkov Tooltips.</p>
+          <label htmlFor="calibrationHotkey" className="block text-[13px] mt-2 text-stone-300">Calibration hotkey (single key)</label>
+          <select id="calibrationHotkey" value={config.calibrationHotkey || "F2"} onChange={e => void changeCalibrationKey(e.currentTarget.value)}
+            className="mt-1 rounded border border-[#59605a] bg-[#2b2f30] px-2 py-1 text-[14px]">
+            {calibrationKeys.map(key => <option key={key} value={key}>{key.startsWith("num") ? "Numpad "+key.slice(3) : key}</option>)}
+          </select>
+          <p className="text-[13px] mt-1 text-stone-300">Press {config.calibrationHotkey || "F2"} to calibrate; press the same key to restart after calibration. Choose a key not used in-game.</p>
         </div>
         {switchRow("Enable Tooltips", "Display in-game price popups.", "enableTooltips")}
         {switchRow("Always on Top", "Keep overlays above the game.", "enableAlwaysOnTop")}
         {switchRow("PvE Mode", "Use PvE flea-market pricing rather than Regular.", "usePveMode")}
         {switchRow("Show Item Name", "Show the matched item's name on the popup. Off by default.", "showItemName")}
+        {switchRow("Show Quest Requirements", "Display the quest item requirements list on tooltips.", "showQuestRequirements")}
         {switchRow("Show OCR Diagnostics", "Show recognized text and inference time on the popup.", "showOcrDiagnostics")}
 
         <section className="mt-3 p-2.5 border border-[#44494a] bg-[#24282a] rounded">
@@ -205,7 +222,7 @@ export default function Settings({ config, onUpdate, onClose }: Props) {
             Click the same button again to hide it. Price samples are illustrative; ammo uses cached Wiki statistics.
           </p>
           <div className="flex flex-wrap gap-2 mt-2">
-            {(["small", "quest", "ammo"] as const).map(mode => {
+            {(["small", "quest", "ammo", "key"] as const).map(mode => {
               const active = popupTest === mode;
               return (
                 <button key={mode} type="button" disabled={testBusy}
@@ -217,13 +234,13 @@ export default function Settings({ config, onUpdate, onClose }: Props) {
                       : "border-[#59605a] hover:bg-[#424949]") +
                     (testBusy ? " opacity-60 cursor-wait" : "")}>
                   {active ? "Hide " : "Test "}
-                  {mode === "small" ? "Price Popup" : mode === "quest" ? "Quest Popup" : "Ammo Popup"}
+                  {mode === "small" ? "Price Popup" : mode === "quest" ? "Quest Popup" : mode === "key" ? "Key Popup" : "Ammo Popup"}
                 </button>
               );
             })}
           </div>
           {popupTest && <p role="status" className="mt-2 text-[13px] text-[#abd61c]">
-            {popupTest === "small" ? "Price" : popupTest === "quest" ? "Quest" : "Ammo"} test popup active.
+            {popupTest === "small" ? "Price" : popupTest === "quest" ? "Quest" : popupTest === "key" ? "Key" : "Ammo"} test popup active.
             Click its button again to hide, or the other button to switch.
           </p>}
           <div className="mt-2 pt-2 border-t border-[#424747]">
@@ -253,7 +270,7 @@ export default function Settings({ config, onUpdate, onClose }: Props) {
                   ? {fontFamily:"Bender",fontWeight:700} : undefined}>40,300</span></div>
               <div><strong style={{fontFamily:"Bender",fontWeight:700}}>M</strong><span
                 className="font-['Nunito']">₽</span></div>
-              <div><strong style={{fontFamily:"Bender",fontWeight:700}}>3</strong> - Example quest</div>
+              {config.showQuestRequirements !== false && <div><strong style={{fontFamily:"Bender",fontWeight:700}}>3</strong> - Example quest</div>}
             </div>
           </div>
         </section>
@@ -261,7 +278,7 @@ export default function Settings({ config, onUpdate, onClose }: Props) {
           <h2 className="font-semibold text-[15px]">Text Styling</h2>
           {switchRow("Bold Main Popup Price", "Use the same Bender Bold font as ammo DMG/PEN for the price number only. Quest counts and trader currency are displayed clearly.", "popupPriceBold")}
         </section>
-        <p className="text-[13px] mt-2 text-stone-400">Keyboard shortcuts: F1 — show/hide Settings · F2 — calibrate</p>
+        <p className="text-[13px] mt-2 text-stone-400">Keyboard shortcut: {config.calibrationHotkey || "F2"} — calibrate. Reopen Settings from the system tray.</p>
         {busy && <p role="status" className="text-[13px] mt-2 text-[#abd61c]">{busy}</p>}
         {error && <p role="alert" className="text-[13px] mt-2 text-red-300">{error}</p>}
       </div>

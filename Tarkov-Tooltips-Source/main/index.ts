@@ -34,6 +34,10 @@ import AmmoWikiData from "../models/AmmoWikiData";
 // The system tray is separate from the popup: hiding Settings keeps OCR
 // running. Keep the Tray object strongly referenced for the app lifetime.
 let appTray: Tray | null = null;
+// Leave the tray Quit action and the calibration-triggered app restart functional.
+// Ordinary Settings X/minimize must not terminate background OCR.
+let quittingForReal = false;
+app.on("before-quit", () => { quittingForReal = true; });
 
 function openSettingsFromTray() {
   const win = BrowserWindow.getAllWindows().find(w =>
@@ -47,6 +51,12 @@ function openSettingsFromTray() {
 function installMinimizeToTray(win: BrowserWindow) {
   win.on("minimize", (event: Electron.Event) => {
     if (!appTray || win.isDestroyed()) return; // no tray: normal minimize
+    event.preventDefault();
+    win.hide();
+  });
+  win.on("close", (event: Electron.Event) => {
+    // A real app.quit() must close windows; otherwise X only hides Settings.
+    if (quittingForReal || !appTray || win.isDestroyed()) return;
     event.preventDefault();
     win.hide();
   });
@@ -74,10 +84,12 @@ function startSystemTray() {
   }
 }
 
-// Tarkov Tooltips v1.1.2 registers only two global keys: F1 (Settings) and
-// F2 (calibrate -> save -> restart). The obsolete loot keys are not installed.
+// Calibration is the only global shortcut.
+// F1 has NO handler: Settings opens from the tray icon, not a hotkey.
 type CalibrationPhase = "idle" | "preparing" | "ready" | "scanning" | "restartReady" | "error";
 let calibrationPhase: CalibrationPhase = "idle";
+let registeredCalibrationKey: string | null = null;
+function calibrationKey() { return registeredCalibrationKey || "F2"; }
 let calibrationChild: ChildProcessWithoutNullStreams | null = null;
 let calibrationBuffer = "";
 let calibrationSettled = false;
@@ -112,7 +124,7 @@ function beginCalibration() {
   calibrationBuffer = "";
   calibrationPhase = "preparing";
   calibrationStatus("preparing",
-    "Hover over an item until its tooltip appears, then don't move the mouse. When ready, press F2 again.");
+    `Hover over an item until its tooltip appears, then don't move the mouse. When ready, press ${calibrationKey()} again.`);
   const cfg = getUserConfigData();
   const exe = isDev()
     ? path.join(app.getAppPath(), "lib", "ocr", "configure_screen.exe")
@@ -134,7 +146,7 @@ function beginCalibration() {
       const offsetY = Number(match[2]);
       if (!Number.isInteger(offsetX) || !Number.isInteger(offsetY) ||
           Math.abs(offsetX) > 500 || Math.abs(offsetY) > 500) {
-        failCalibration("Calibration returned invalid dimensions. Press F2 to retry.");
+        failCalibration(`Calibration returned invalid dimensions. Press ${calibrationKey()} to retry.`);
         return;
       }
       try {
@@ -149,7 +161,7 @@ function beginCalibration() {
         calibrationSettled = true;
         calibrationPhase = "restartReady";
         calibrationStatus("success",
-          "Calibration complete! Press F2 again to restart Tarkov Tooltips and apply the new calibration.");
+          `Calibration complete! Press ${calibrationKey()} again to restart Tarkov Tooltips and apply the new calibration.`);
         log.info("Tarkov Tooltips calibration saved", configFile, offsetX, offsetY);
         if (!child.killed) child.kill();
         calibrationChild = null;
@@ -163,7 +175,7 @@ function beginCalibration() {
     });
     child.on("close", code => {
       if (!calibrationSettled && (calibrationPhase === "ready" || calibrationPhase === "scanning" || calibrationPhase === "preparing")) {
-        failCalibration("Calibration stopped without a valid result (exit " + String(code) + "). Press F2 to retry.");
+        failCalibration("Calibration stopped without a valid result (exit " + String(code) + `). Press ${calibrationKey()} to retry.`);
       }
     });
     // Allow the helper to initialize before accepting the second F2.
@@ -171,7 +183,7 @@ function beginCalibration() {
       if (calibrationPhase === "preparing" && calibrationChild === child) {
         calibrationPhase = "ready";
         calibrationStatus("ready",
-          "Hover an item until its tooltip appears. Keep the mouse completely still, then press F2 again when ready.");
+          `Hover an item until its tooltip appears. Keep the mouse completely still, then press ${calibrationKey()} again when ready.`);
       }
     }, 800);
   } catch (e) {
@@ -192,7 +204,7 @@ function handleF2Calibration() {
   }
   if (calibrationPhase === "ready") {
     if (!calibrationChild || !calibrationChild.stdin.writable) {
-      failCalibration("Calibration helper isn't ready. Press F2 to retry.");
+      failCalibration(`Calibration helper isn't ready. Press ${calibrationKey()} to retry.`);
       return;
     }
     calibrationPhase = "scanning";
@@ -201,22 +213,33 @@ function handleF2Calibration() {
   }
 }
 
-function registerHotkeys(_userConfig?: UserConfig) {
-  const f1 = globalShortcut.register("F1", () => {
-    const win = calibrationWindow();
-    if (!win) return;
-    if (win.isVisible()) win.hide();
-    else win.show();
-  });
-  const f2 = globalShortcut.register("F2", handleF2Calibration);
-  if (!f1) log.warn("F1 could not be registered.");
-  if (!f2) log.warn("F2 could not be registered (another application may own it).");
+function applyCalibrationKey(key: string) {
+  // F1 is reserved as a free game key; no hide/show binding.
+  if (!/^(?:F(?:[2-9]|1[0-9]|2[0-4])|[A-Z0-9]|Insert|Delete|Home|End|PageUp|PageDown|num[0-9])$/.test(key))
+    throw new Error("Choose a supported single key (not F1).");
+  if (key === registeredCalibrationKey) return;
+  if (!globalShortcut.register(key, handleF2Calibration))
+    throw new Error(key + " is already in use. Previous hotkey kept.");
+  const previous = registeredCalibrationKey;
+  registeredCalibrationKey = key;
+  if (previous) globalShortcut.unregister(previous);
 }
-
+function registerHotkeys(userConfig?: UserConfig) {
+  const key = userConfig?.calibrationHotkey || "F2";
+  try { applyCalibrationKey(key); }
+  catch (error) {
+    log.warn("Calibration shortcut unavailable:", error);
+    if (key !== "F2") {
+      try { applyCalibrationKey("F2"); setUserConfigData({...getUserConfigData(),calibrationHotkey:"F2"}); }
+      catch (e) { log.warn("Default calibration shortcut unavailable",e); }
+    }
+  }
+}
 function unregisterHotkeys() {
-  globalShortcut.unregister("F1");
-  globalShortcut.unregister("F2");
+  if (registeredCalibrationKey) globalShortcut.unregister(registeredCalibrationKey);
+  registeredCalibrationKey = null;
 }
+app.on("will-quit", unregisterHotkeys);
 
 declare const MAIN_WINDOW_WEBPACK_ENTRY: string;
 declare const MAIN_WINDOW_PRELOAD_WEBPACK_ENTRY: string;
@@ -235,7 +258,7 @@ try {
 
   // An independent renderer for manual Settings tests. The real OCR-driven
   // tooltip process remains separate and cannot hide the sample popup.
-  type PopupTestMode = "small" | "quest" | "ammo";
+  type PopupTestMode = "small" | "quest" | "ammo" | "key";
   let testPopup: QtPopupBridge | null = null;
   let testPopupMode: PopupTestMode | null = null;
 
@@ -288,10 +311,7 @@ try {
     installMinimizeToTray(await mainWindow);
 
     // (await mainWindow).setIgnoreMouseEvents(true);
-    (await mainWindow).on("close", () => {
-      app.quit();
-    });
-
+    // X and minimize use installMinimizeToTray; explicit tray Quit still exits.
     (await mainWindow).on("ready-to-show", () => {
       if (userConfig.enableAlwaysOnTop) {
         new AlwaysOnTopProcess().initialize();
@@ -440,10 +460,13 @@ try {
     const hotkeyUserConfig = getUserConfigData();
     registerHotkeys(hotkeyUserConfig);
 
-    // Settings-only window: X hides it, F1 reopens it without stopping OCR.
+    // Settings stays in the tray when closed/minimized; only tray opens it.
     ipcMain.on("pricechecker-hide-settings", () => {
       const window = BrowserWindow.getAllWindows()[0];
-      if (window && !window.isDestroyed()) window.hide();
+      if (window && !window.isDestroyed()) {
+        if (appTray) window.hide();
+        else window.minimize(); // Keep Settings recoverable if tray creation failed.
+      }
     });
 
     // IPC handlers for user config
@@ -478,7 +501,10 @@ try {
     ipcMain.handle(
       IpcConstants.SetUserConfig,
       (_event, userConfig: UserConfig) => {
-        setUserConfigData(userConfig);
+        const previous = getUserConfigData().calibrationHotkey || "F2";
+        const next = userConfig.calibrationHotkey || "F2";
+        if (previous !== next) applyCalibrationKey(next);
+        setUserConfigData({...userConfig,calibrationHotkey:next});
 
         // The Tauri renderer receives live Settings changes.
         if (tauriPopup) tauriPopup.updateConfig(userConfig);
@@ -495,7 +521,7 @@ try {
     // OCR or changes saved settings, even with tooltips disabled.
     ipcMain.handle(IpcConstants.GetPopupTestMode, () => testPopupMode);
     ipcMain.handle(IpcConstants.TogglePopupTest, (_event, mode: PopupTestMode) => {
-      if (mode !== "small" && mode !== "quest" && mode !== "ammo")
+      if (mode !== "small" && mode !== "quest" && mode !== "ammo" && mode !== "key")
         throw new Error("Invalid popup sample");
       if (testPopupMode === mode) {
         stopPopupTest();
@@ -506,14 +532,14 @@ try {
         testPopup.start();
       }
       const sample: Item = {
-        id: mode === "ammo" ? "56dff061d2720bb5668b4567" : "pricechecker-settings-test-only",
+        id: mode === "ammo" ? "56dff061d2720bb5668b4567" : mode === "key" ? "59136f6f86f774447a1ed173" : "pricechecker-settings-test-only",
         name: mode === "ammo" ? "5.45x39mm BT gs" :
-          mode === "quest" ? "Screw nuts" : "Desktop test item",
+          mode === "quest" ? "Screw nuts" : mode === "key" ? "Folding car key" : "Desktop test item",
         shortName: mode === "ammo" ? "BT gs" :
-          mode === "quest" ? "Screw nuts" : "Desktop test item",
+          mode === "quest" ? "Screw nuts" : mode === "key" ? "Folding car key" : "Desktop test item",
         availableOnFleaMarket: true,
         prices: {
-          latest: 40300, avgDay: 41000, avgWeek: 41000,
+          latest: mode === "ammo" ? 1250 : 40300, avgDay: mode === "ammo" ? 1250 : 41000, avgWeek: mode === "ammo" ? 1250 : 41000,
           trader: { name: "Mechanic", price: 18000 }
         },
         tasks: [], slots: 1, icon: ""
@@ -578,9 +604,6 @@ try {
             }
 
             installMinimizeToTray(newWin);
-            newWin.on("close", () => {
-              app.quit();
-            });
           }, 1000);
         }
         return true;
@@ -606,7 +629,7 @@ try {
       }
     );
 
-    // The only global shortcuts are F1 and F2, registered above. The
+    // The only global shortcut is the configurable calibration key. The
     // original loot-log shortcut handlers (F2/F3/F4/F6) were removed.
 
     // log.info("MEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEOW");
