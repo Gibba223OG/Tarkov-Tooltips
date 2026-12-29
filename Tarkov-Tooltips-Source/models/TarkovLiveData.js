@@ -22,7 +22,7 @@ function getStatus(){
   const p=path.join(app.getPath("userData"),"ammo-wiki-cache.json");
   if(fs.existsSync(p)){
    const d=JSON.parse(fs.readFileSync(p,"utf8"));
-   if(d.version===1&&d.rows&&Object.keys(d.rows).length>=125)
+   if((d.version===1||d.version===2)&&d.rows&&Object.keys(d.rows).length>=125)
     ammo={state:globalThis.__TTWikiLastVerifiedAt?"live":"disk cache available",updated:globalThis.__TTWikiLastVerifiedAt||d.checkedAt||null};
   }
  }catch{}

@@ -16,6 +16,7 @@ export default class QtPopupBridge {
   private lastMessage: any = null;
   private sequence = 0;
   private destroyed = false;
+  private restartTimes: number[] = [];
   public visible = false;
 
   start(): void {
@@ -36,6 +37,17 @@ export default class QtPopupBridge {
       this.child = null;
       this.ready = false;
       this.visible = false;
+      if (this.destroyed) return;
+      const now = Date.now();
+      this.restartTimes = this.restartTimes.filter(stamp => now - stamp <= 60000);
+      if (this.restartTimes.length >= 3) {
+        log.error("Qt popup restart limit reached");
+        return;
+      }
+      this.restartTimes.push(now);
+      this.stdoutBuffer = "";
+      log.warn("Restarting Qt popup");
+      this.start();
     });
     this.child.stdout.on("data", data => {
       this.stdoutBuffer += data.toString();

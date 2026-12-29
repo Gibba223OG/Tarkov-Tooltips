@@ -14,11 +14,41 @@ export function normalizeItemName(value: string): string {
     .replace(/\s+/g, " ");
 }
 
+export function compactItemName(value: string): string {
+  return normalizeItemName(value).replace(/\s+/g, "");
+}
+
 const itemTypes = [
   "magazine", "pistol", "assault rifle", "stock", "handguard",
   "suppressor", "muzzle brake", "helmet", "backpack", "grip",
   "gas tube", "scope", "key", "ammo pack", "armor", "medical",
 ];
+
+function traderName(item: Item): string {
+  return (item.prices?.trader?.name || "").trim().toLowerCase();
+}
+
+function hasUsableTrader(item: Item): boolean {
+  const name = traderName(item);
+  return Boolean(name) && !["n/a", "unknown", "trader unknown"].includes(name);
+}
+
+// Duplicate catalog rows share a display name. Prefer a row that can actually
+// fill the popup: usable trader, then flea availability, then higher prices.
+export function preferCatalogItem(items: Item[]): Item | null {
+  if (!items.length) return null;
+  return [...items].sort((a, b) => {
+    const traderDelta = Number(hasUsableTrader(b)) - Number(hasUsableTrader(a));
+    if (traderDelta) return traderDelta;
+    const fleaDelta = Number(Boolean(b.availableOnFleaMarket)) - Number(Boolean(a.availableOnFleaMarket));
+    if (fleaDelta) return fleaDelta;
+    const fleaPriceDelta = (b.prices?.latest || 0) - (a.prices?.latest || 0);
+    if (fleaPriceDelta) return fleaPriceDelta;
+    const traderPriceDelta = (b.prices?.trader?.price || 0) - (a.prices?.trader?.price || 0);
+    if (traderPriceDelta) return traderPriceDelta;
+    return a.id.localeCompare(b.id);
+  })[0];
+}
 
 export class VerifiedItemMatcher {
   public lastDecision = "not run";
@@ -32,6 +62,7 @@ export class VerifiedItemMatcher {
   }
   private byId = new Map<string, Item>();
   private fullName = new Map<string, Item[]>();
+  private compactName = new Map<string, Item[]>();
   private shortName = new Map<string, Item[]>();
   private fullNames: { normalized: string; item: Item }[];
 
@@ -40,12 +71,18 @@ export class VerifiedItemMatcher {
     for (const item of items) {
       this.byId.set(item.id, item);
       const full = normalizeItemName(item.name);
+      const compact = compactItemName(item.name);
       const short = normalizeItemName(item.shortName);
       if (!full) continue;
       this.fullNames.push({ normalized: full, item });
       const matchNames = this.fullName.get(full) || [];
       matchNames.push(item);
       this.fullName.set(full, matchNames);
+      if (compact) {
+        const matchCompact = this.compactName.get(compact) || [];
+        matchCompact.push(item);
+        this.compactName.set(compact, matchCompact);
+      }
       if (short) {
         const matchShorts = this.shortName.get(short) || [];
         matchShorts.push(item);
@@ -54,16 +91,42 @@ export class VerifiedItemMatcher {
     }
   }
 
-  match(raw: string, rankedHits: RankedHit[], minimumScore = 50): Item | null {
+  match(raw: string, rankedHits: RankedHit[], minimumScore = 50, fuzzyEnabled = true): Item | null {
     const query = normalizeItemName(raw);
+    const compactQuery = compactItemName(raw);
     this.lastDecision = "no confirmed match";
     if (!query) return this.reject("OCR name empty after normalization");
 
-    // Exact English item name is decisive unless duplicate IDs share a name.
+    // Exact English item name is decisive. Duplicate IDs share a name, so pick
+    // the most useful priced row instead of the first catalog entry.
     const fullMatches = this.fullName.get(query) || [];
-    if (fullMatches.length) return fullMatches.length === 1
-      ? this.accept(fullMatches[0], "unique exact full name")
-      : this.reject("duplicate full names");
+    if (fullMatches.length) {
+      const chosen = preferCatalogItem(fullMatches);
+      return chosen
+        ? this.accept(chosen, fullMatches.length === 1 ? "unique exact full name" : "duplicate full name, preferred priced row")
+        : this.reject("duplicate full names");
+    }
+
+    // OCR sometimes drops or inserts spaces: "Screwnuts", "CPUFan".
+    // Accept only a unique compact full-name match so short fragments cannot collide.
+    if (compactQuery.length >= 6) {
+      const compactMatches = this.compactName.get(compactQuery) || [];
+      if (compactMatches.length) {
+        const uniqueIds = new Set(compactMatches.map(item => item.id));
+        const uniqueNames = new Set(compactMatches.map(item => normalizeItemName(item.name)));
+        if (uniqueNames.size === 1) {
+          const chosen = preferCatalogItem(compactMatches);
+          if (chosen) {
+            return this.accept(
+              chosen,
+              uniqueIds.size === 1 ? "unique compact full name" : "duplicate compact full name, preferred priced row"
+            );
+          }
+        } else {
+          return this.reject("ambiguous compact item name");
+        }
+      }
+    }
 
     // Full OCR sometimes appends price or extra lines. Match the complete item
     // name inside the OCR stream, but NEVER a tiny short name.
@@ -78,9 +141,14 @@ export class VerifiedItemMatcher {
       if (embedded.length) {
         const maxLength = Math.max(...embedded.map(x => x.normalized.length));
         const longest = embedded.filter(x => x.normalized.length === maxLength);
-        return longest.length === 1
-          ? this.accept(longest[0].item, "complete item name embedded in OCR")
-          : this.reject("multiple embedded item names");
+        const uniqueNames = new Set(longest.map(x => x.normalized));
+        if (uniqueNames.size === 1) {
+          const chosen = preferCatalogItem(longest.map(x => x.item));
+          return chosen
+            ? this.accept(chosen, "complete item name embedded in OCR")
+            : this.reject("multiple embedded item names");
+        }
+        return this.reject("multiple embedded item names");
       }
     }
 
@@ -90,6 +158,9 @@ export class VerifiedItemMatcher {
     if (shorts.length) return shorts.length === 1
       ? this.accept(shorts[0], "unique exact short name")
       : this.reject("ambiguous short name");
+
+    if (!fuzzyEnabled)
+      return this.reject("exact-only: no full, compact, or unique short name match");
 
     // Do not guess a full item from a two-to-five-character abbreviation.
     if (query.length < 6 || query.split(" ").length < 2)

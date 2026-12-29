@@ -90,6 +90,8 @@ export default class OCRProcess {
   protected lastOcrMs = 0;
   protected user32: koffi.IKoffiLib;
   protected Point: koffi.IKoffiCType;
+  protected shuttingDown = false;
+  protected rapidRestartTimes: number[] = [];
 
   public setPriceListWindow(priceListWindow: BrowserWindow): void {
     this.priceListWindow = priceListWindow;
@@ -197,12 +199,57 @@ export default class OCRProcess {
   }
 
   public dispose(): void {
+    this.shuttingDown = true;
     if (this.scannerProcess && !this.scannerProcess.killed) this.scannerProcess.kill();
     if (this.rapidWorker && !this.rapidWorker.killed) this.rapidWorker.kill();
     for (const pending of this.pendingCaptures.values()) {
       fs.unlink(pending.path, () => {});
     }
     this.pendingCaptures.clear();
+  }
+
+  private rapidWorkerPath(): string {
+    return isDev()
+      ? path.join(app.getAppPath(), "lib", "ocr", "rapidocr_worker", "PriceCheckerRapidOCR.exe")
+      : path.join(process.resourcesPath, "ocr", "rapidocr_worker", "PriceCheckerRapidOCR.exe");
+  }
+
+  private canRestartHelper(stamps: number[]): boolean {
+    const now = Date.now();
+    while (stamps.length && now - stamps[0] > 60000) stamps.shift();
+    return stamps.length < 3;
+  }
+
+  private startRapidWorker(): void {
+    const workerExe = this.rapidWorkerPath();
+    try {
+      this.rapidWorker = spawn(workerExe, [], {
+        cwd: path.dirname(workerExe),
+        windowsHide: true
+      });
+      this.rapidWorker.stdout.on("data", this.onRapidWorkerChunk.bind(this));
+      this.rapidWorker.stderr.on("data", (data) => log.warn("RapidOCR:", data.toString().trim()));
+      this.rapidWorker.on("error", (err) => log.error("RapidOCR process error:", err));
+      this.rapidWorker.on("exit", (code) => {
+        log.warn("RapidOCR process exited:", code);
+        this.rapidWorker = null;
+        if (this.shuttingDown) return;
+        if (!this.canRestartHelper(this.rapidRestartTimes)) {
+          log.error("RapidOCR restart limit reached");
+          return;
+        }
+        this.rapidRestartTimes.push(Date.now());
+        for (const pending of this.pendingCaptures.values()) {
+          fs.unlink(pending.path, () => {});
+        }
+        this.pendingCaptures.clear();
+        this.workerBuffer = "";
+        log.warn("Restarting RapidOCR worker");
+        this.startRapidWorker();
+      });
+    } catch (error) {
+      log.error("Unable to start RapidOCR worker:", error);
+    }
   }
 
   initialize(): void {
@@ -227,22 +274,8 @@ export default class OCRProcess {
         )
       : log.info("Initializing OCR process");
 
-    const workerExe = isDev()
-      ? path.join(app.getAppPath(), "lib", "ocr", "rapidocr_worker", "PriceCheckerRapidOCR.exe")
-      : path.join(process.resourcesPath, "ocr", "rapidocr_worker", "PriceCheckerRapidOCR.exe");
-    try {
-      this.rapidWorker = spawn(workerExe, [], {
-        cwd: path.dirname(workerExe),
-        windowsHide: true
-      });
-      this.rapidWorker.stdout.on("data", this.onRapidWorkerChunk.bind(this));
-      this.rapidWorker.stderr.on("data", (data) => log.warn("RapidOCR:", data.toString().trim()));
-      this.rapidWorker.on("error", (err) => log.error("RapidOCR process error:", err));
-      this.rapidWorker.on("exit", (code) => log.warn("RapidOCR process exited:", code));
-      app.once("before-quit", () => this.dispose());
-    } catch (error) {
-      log.error("Unable to start RapidOCR worker:", error);
-    }
+    this.startRapidWorker();
+    app.once("before-quit", () => this.dispose());
 
     // const ocrProcess = ;
     const ocrProcess = isDev()
@@ -336,52 +369,47 @@ export default class OCRProcess {
           !itemName.toLowerCase().includes("junk") &&
           !itemName.toLowerCase().includes("items case")
         ) {
-          if (this.itemNamesLowerCaseList.includes(itemName.toLowerCase())) {
-            // Route exact names through the same duplicate-name verification.
-            item = this.items.search(itemName, 0, fuzzyEnabled);
-          } else {
-            if (itemName.includes("WD-40 (1")) {
-              itemName = "WD-40 (100ml)";
-            } else if (itemName.includes("WD-40 (4")) {
-              itemName = "WD-40 (400ml)";
-            }
+          if (itemName.includes("WD-40 (1")) {
+            itemName = "WD-40 (100ml)";
+          } else if (itemName.includes("WD-40 (4")) {
+            itemName = "WD-40 (400ml)";
+          }
 
-            if (itemName.toLowerCase().includes("kektape")) {
-              itemName = "kektape";
-            }
+          if (itemName.toLowerCase().includes("kektape")) {
+            itemName = "kektape";
+          }
 
-            if (itemName.toLowerCase().includes("pc cpi")) {
-              itemName = "pc cpu";
-            }
+          if (itemName.toLowerCase().includes("pc cpi")) {
+            itemName = "pc cpu";
+          }
 
-            if (itemName.toLowerCase().includes("mule")) {
-              itemName = "M.U.L.E stimulant injector";
-            }
+          if (itemName.toLowerCase().includes("mule")) {
+            itemName = "M.U.L.E stimulant injector";
+          }
 
-            const allowedLowerScoreItems = [
-              "magnet",
-              "arena",
-              "cult",
-              "poste",
-              "kektape",
-              "military",
-              "matche",
-              "sewing",
-              "key tool",
-            ];
+          const allowedLowerScoreItems = [
+            "magnet",
+            "arena",
+            "cult",
+            "poste",
+            "kektape",
+            "military",
+            "matche",
+            "sewing",
+            "key tool",
+          ];
 
-            if (this.items && this.items.search) {
-              const userConfig = getUserConfigData();
-              item = this.items.search(
-                itemName,
-                allowedLowerScoreItems.filter((i) =>
-                  itemName.toLowerCase().includes(i)
-                ).length > 0
-                  ? 12
-                  : userConfig.lowestAcceptableScore ?? 50,
-                fuzzyEnabled
-              );
-            }
+          if (this.items && this.items.search) {
+            const userConfig = getUserConfigData();
+            item = this.items.search(
+              itemName,
+              allowedLowerScoreItems.filter((i) =>
+                itemName.toLowerCase().includes(i)
+              ).length > 0
+                ? 12
+                : userConfig.lowestAcceptableScore ?? 50,
+              fuzzyEnabled
+            );
           }
         }
 
@@ -443,13 +471,20 @@ export default class OCRProcess {
 
         if (item && item.name !== "T H I C C item case") {
           const mousePos = this.getMousePos();
+          if (!mousePos) {
+            return;
+          }
           const electronMousePos = screen.getCursorScreenPoint();
+          const display = screen.getDisplayNearestPoint(electronMousePos);
+          const scale = display.scaleFactor || 1;
+          const centerX = Math.round((display.bounds.x + display.bounds.width / 2) * scale);
+          const centerY = Math.round((display.bounds.y + display.bounds.height / 2) * scale);
 
           if (
-            mousePos.x < 2560 / 2 + 10 &&
-            mousePos.y < 1440 / 2 + 10 &&
-            mousePos.x > 2560 / 2 - 10 &&
-            mousePos.y > 1440 / 2 - 10
+            mousePos.x < centerX + 10 &&
+            mousePos.y < centerY + 10 &&
+            mousePos.x > centerX - 10 &&
+            mousePos.y > centerY - 10
           ) {
             return;
           }

@@ -277,6 +277,13 @@ int main(int argc, char* argv[])
 
     LoopThroughPixels(&endOffsetX, &endOffsetY);
 
+    // 0,0 is the unset default. The scan window starts at +8,-8, so a real
+    // border hit cannot produce 0,0. Never report success without a border.
+    if (endOffsetX == 0 && endOffsetY == 0) {
+        std::cout << "ERROR||NO BORDER FOUND" << std::endl;
+        return 2;
+    }
+
     std::cout << "RESULT||" << endOffsetX << "||" << endOffsetY << std::endl;
     return 0;
 }

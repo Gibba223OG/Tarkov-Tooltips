@@ -140,12 +140,21 @@ function beginCalibration() {
     child.stdout.on("data", (chunk: string) => {
       calibrationBuffer += chunk.toString();
       if (calibrationBuffer.length > 8192) calibrationBuffer = calibrationBuffer.slice(-4096);
+      if (/ERROR\|\|NO BORDER FOUND/.test(calibrationBuffer)) {
+        if (!calibrationSettled && calibrationPhase === "scanning") {
+          failCalibration(`No tooltip border found. Hover an item and press ${calibrationKey()} to retry.`);
+        }
+        return;
+      }
       const match = /RESULT\|\|(-?\d+)\|\|(-?\d+)/.exec(calibrationBuffer);
       if (!match || calibrationSettled || calibrationPhase !== "scanning") return;
       const offsetX = Number(match[1]);
       const offsetY = Number(match[2]);
+      // Old helper binaries print RESULT||0||0 when nothing was found.
+      // The scan window starts at +8,-8, so 0,0 is never a real hit.
       if (!Number.isInteger(offsetX) || !Number.isInteger(offsetY) ||
-          Math.abs(offsetX) > 500 || Math.abs(offsetY) > 500) {
+          Math.abs(offsetX) > 500 || Math.abs(offsetY) > 500 ||
+          (offsetX === 0 && offsetY === 0)) {
         failCalibration(`Calibration returned invalid dimensions. Press ${calibrationKey()} to retry.`);
         return;
       }

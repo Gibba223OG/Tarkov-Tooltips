@@ -1,6 +1,57 @@
 import { app } from "electron";
 import fs from "fs";
 import { UserConfig } from "../../models/UserConfig";
+import log from "electron-log";
+
+function defaultUserConfig(): UserConfig {
+  return {
+    mainWindow: {
+      width: 600,
+      height: 400,
+      x: null,
+      y: null,
+    },
+    soundEnabled: false,
+    soundVolume: 1.0,
+    enableTooltips: true,
+    isFrameless: false,
+    enableAlwaysOnTop: true,
+    tarkovMarketApiKey: "",
+    borderColorRed: 82,
+    borderColorGreen: 89,
+    borderColorBlue: 90,
+    enableMainWindowToggle: true,
+    enableDeleteLowestItem: true,
+    enableDeleteLastItem: true,
+    enableIncrementLastItem: true,
+    enableScreenCalibration: true,
+    usePveMode: false,
+    showTotalPrice: false,
+    showOcrDiagnostics: false,
+    enableFuzzyMatching: true,
+    showItemName: false,
+    popupBackground: "#080909",
+    popupBorder: "#59605a",
+    popupMainScale: 55, // Original price/quest size remains at slider 50%.
+    popupAmmoScale: 45, // Full-size v6 ammo remains at slider 100%.
+    popupPriceBold: true,
+    popupPriceBoldDefaultVersion: 1,
+    popupScaleDefaultsVersion: 11,
+  };
+}
+
+function recoverCorruptConfig(userDataPath: string, reason: unknown): UserConfig {
+  const configPath = `${userDataPath}/user-config.json`;
+  const backupPath = `${userDataPath}/user-config.corrupt.json`;
+  try {
+    if (fs.existsSync(configPath)) fs.copyFileSync(configPath, backupPath);
+  } catch (error) {
+    log.warn("Unable to back up corrupt user-config.json", error);
+  }
+  log.error("Recovered from corrupt user-config.json", reason);
+  createUserConfigFile(userDataPath);
+  return defaultUserConfig();
+}
 
 export function getUserConfigData(): UserConfig {
   const userDataPath = app.getPath("userData");
@@ -9,10 +60,19 @@ export function getUserConfigData(): UserConfig {
     createUserConfigFile(userDataPath);
   }
 
-  const fileData = fs.readFileSync(`${userDataPath}/user-config.json`, {
-    encoding: "utf-8",
-  });
-  const userConfig: UserConfig = JSON.parse(fileData);
+  let userConfig: UserConfig;
+  try {
+    const fileData = fs.readFileSync(`${userDataPath}/user-config.json`, {
+      encoding: "utf-8",
+    });
+    const parsed = JSON.parse(fileData);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("user-config.json is not an object");
+    }
+    userConfig = parsed as UserConfig;
+  } catch (error) {
+    userConfig = recoverCorruptConfig(userDataPath, error);
+  }
   // One-time migration: replace old default scale values, preserve custom scales.
   let changed = false;
   if ((userConfig.popupBackground || "").toLowerCase() === "#272b2d") {
@@ -58,43 +118,8 @@ function userConfigFileDoesNotExist(userDataPath: string): boolean {
 }
 
 function createUserConfigFile(userDataPath: string): void {
-  const newUserConfig: UserConfig = {
-    mainWindow: {
-      width: 600,
-      height: 400,
-      x: null,
-      y: null,
-    },
-    soundEnabled: false,
-    soundVolume: 1.0,
-    enableTooltips: true,
-    isFrameless: false,
-    enableAlwaysOnTop: true,
-    tarkovMarketApiKey: "",
-    borderColorRed: 82,
-    borderColorGreen: 89,
-    borderColorBlue: 90,
-    enableMainWindowToggle: true,
-    enableDeleteLowestItem: true,
-    enableDeleteLastItem: true,
-    enableIncrementLastItem: true,
-    enableScreenCalibration: true,
-    usePveMode: false,
-    showTotalPrice: false,
-    showOcrDiagnostics: false,
-    enableFuzzyMatching: true,
-    showItemName: false,
-    popupBackground: "#080909",
-    popupBorder: "#59605a",
-    popupMainScale: 55, // Original price/quest size remains at slider 50%.
-    popupAmmoScale: 45, // Full-size v6 ammo remains at slider 100%.
-    popupPriceBold: true,
-    popupPriceBoldDefaultVersion: 1,
-    popupScaleDefaultsVersion: 11,
-  };
-
   fs.writeFileSync(
     `${userDataPath}/user-config.json`,
-    JSON.stringify(newUserConfig)
+    JSON.stringify(defaultUserConfig())
   );
 }
