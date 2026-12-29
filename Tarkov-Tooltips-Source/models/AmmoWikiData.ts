@@ -54,8 +54,12 @@ export default class AmmoWikiData {
           new Date().toISOString(),source:"Tarkov Wiki Ballistics",rows:newRows}),"utf8");
         fs.renameSync(target,this.cachePath);
         this.records=newRows;
+        (globalThis as any).__TTWikiLastVerifiedAt = new Date().toISOString();
         log.info("Ammo Wiki cache refreshed",Object.keys(newRows).length);
-      } else log.info("Ammo Wiki already current",Object.keys(newRows).length);
+      } else {
+        (globalThis as any).__TTWikiLastVerifiedAt = new Date().toISOString();
+        log.info("Ammo Wiki already current",Object.keys(newRows).length);
+      }
     } catch(e) {log.warn("Ammo Wiki refresh failed; retaining validated cache",e);}
     finally {clearTimeout(timeout);}
   }

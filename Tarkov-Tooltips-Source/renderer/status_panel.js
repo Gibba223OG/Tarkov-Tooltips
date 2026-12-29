@@ -64,7 +64,7 @@
     body.appendChild(row);
    }
    const note=document.createElement("div");
-   note.textContent="The ammunition entry reports the existing cache/fallback; it does not claim a live Wiki connection.";
+   note.textContent="Ammunition status uses the last successful Wiki refresh or the packaged fallback.";
    note.style.cssText="color:#a6aca9;font-size:11px;margin-top:5px";
    body.appendChild(note);
   }catch(err){

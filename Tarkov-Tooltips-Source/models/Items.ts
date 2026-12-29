@@ -1,10 +1,12 @@
 import Item, { ItemTask } from "./Item";
 import * as LiveData from "./TarkovLiveData";
 import MiniSearch from "minisearch";
+import { VerifiedItemMatcher } from "./VerifiedItemMatcher";
 
 export default class Items {
   items: Item[];
   searchIndex: MiniSearch;
+  matcher: VerifiedItemMatcher | null = null;
   public lastSearchReport: any = null;
 
   constructor() {
@@ -39,51 +41,24 @@ export default class Items {
     });
 
     this.searchIndex.addAll(this.items);
+    this.matcher = new VerifiedItemMatcher(this.items);
   }
 
-  search(searchQuery: string, _lowestAcceptableScore = 0, fuzzyEnabled = true): Item {
-    if (!this.searchIndex || !searchQuery?.trim()) return null;
-    const normalize = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    const target = normalize(searchQuery);
-    const exact = this.items.find(i => normalize(i.name) === target);
-    if (exact) {
-      this.lastSearchReport = { reason: "exact normalized item name", resultId: exact.id };
-      return exact;
-    }
-    // Short names are common in Tarkov's in-game item tooltips. Match
-    // only a UNIQUE exact short name so ambiguous abbreviations cannot
-    // silently choose an unrelated catalog item. No item-specific bans.
-    let shortMatch: Item | null = null;
-    let shortMatchCount = 0;
-    for (const candidate of this.items) {
-      if (candidate.shortName && normalize(candidate.shortName) === target) {
-        shortMatch = candidate;
-        if (++shortMatchCount > 1) break;
-      }
-    }
-    if (shortMatchCount === 1 && shortMatch) {
-      this.lastSearchReport = {
-        reason: "unique exact normalized short name",
-        resultId: shortMatch.id,
-      };
-      return shortMatch;
-    }
-
-    if (!fuzzyEnabled) {
-      this.lastSearchReport = {
-        reason: shortMatchCount > 1
-          ? "exact short name ambiguous: rejected"
-          : "exact-only: no full or unique short name match",
-      };
-      return null;
-    }
-    const ranked = this.searchIndex.search(searchQuery);
-    const best = ranked.length ? this.getItemById(ranked[0].id) : null;
+  search(searchQuery: string, lowestAcceptableScore = 50, fuzzyEnabled = true): Item {
+    if (!this.searchIndex || !this.matcher || !searchQuery?.trim()) return null;
+    const ranked = fuzzyEnabled ? this.searchIndex.search(searchQuery) : [];
+    const item = this.matcher.match(
+      searchQuery,
+      ranked.map(hit => ({ id: String(hit.id), score: hit.score })),
+      lowestAcceptableScore,
+      fuzzyEnabled
+    );
     this.lastSearchReport = {
-      reason: best ? "experimental top fuzzy candidate (NOT verified)" : "no candidate",
+      reason: this.matcher.lastDecision,
+      resultId: item?.id ?? null,
       candidates: ranked.slice(0, 4).map(r => ({id:r.id,score:r.score}))
     };
-    return best;
+    return item;
   }
 
   getItemById(id: string): Item {
